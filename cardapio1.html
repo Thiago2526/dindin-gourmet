@@ -633,13 +633,20 @@
                 overlay.classList.add('hidden');
 
                 const pedidoId = data.pedido_id;
-                let msgSucesso = `<div class="icon">✅</div><h3>Pedido Recebido!</h3><div class="pedido-num">${pedidoId}</div>`;
+                // total oficial calculado pelo servidor (preços do cadastro)
+                const totalFinal = (data.total != null) ? Number(data.total) : total;
+                const resumoItens = itens.map(i => `${i.quantidade}x ${i.nome}`).join(', ');
+                const textoWhats = `Olá! Acabei de fazer o pedido ${pedidoId} no cardápio.\n🛒 ${resumoItens}\n💰 Total: ${formatarPreco(totalFinal)}\n💳 Pagamento: ${formaTexto}` + (pagamento === 'pix' ? '\nSegue o comprovante do PIX 👇' : '');
+                const numWhats = String(config.whatsapp || '').replace(/\D/g, '');
+                const linkWhats = numWhats ? `https://wa.me/${numWhats.length <= 11 ? '55' + numWhats : numWhats}?text=${encodeURIComponent(textoWhats)}` : '';
+                let msgSucesso = `<div class="icon">✅</div><h3>Pedido Recebido!</h3><div class="pedido-num">${pedidoId}</div><div style="font-size:1.25em;font-weight:800;margin:6px 0 10px">Total: ${formatarPreco(totalFinal)}</div>`;
                 if (pagamento === 'pix' && config.pix) {
                     msgSucesso += `<p>📱 <strong>Chave PIX:</strong></p><div style="background:var(--bg-input);padding:10px;border-radius:8px;font-family:monospace;margin:8px 0;word-break:break-all;font-size:0.9em;">${config.pix}</div><button class="btn btn-primary" onclick="copiarPix()" style="width:100%;">📋 Copiar Chave PIX</button><p style="margin-top:12px;">Após o pagamento, envie o comprovante no WhatsApp <strong>(61) 98647-1897</strong>.</p>`;
                 } else {
                     msgSucesso += `<p>Obrigado pelo seu pedido! Agradecemos a preferência. 🍦</p>`;
                 }
 
+                if (linkWhats) msgSucesso += `<a href="${linkWhats}" target="_blank" rel="noopener" class="btn" style="display:block;width:100%;margin-top:10px;padding:12px;border-radius:10px;background:#25d366;color:#fff;font-weight:800;text-align:center;text-decoration:none;">💬 Enviar pedido${pagamento === 'pix' ? ' e comprovante' : ''} no WhatsApp</a>`;
                 const sucesso = document.getElementById('sucesso-msg');
                 if (sucesso) {
                     sucesso.innerHTML = msgSucesso;
