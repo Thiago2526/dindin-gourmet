@@ -1301,7 +1301,7 @@ function renderizarPedidos(p) {
                 </div>
 
                 <div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap;">
-                    ${be} ${bw} <button class="btn btn-danger btn-sm" onclick="excluirPedido(${x.id})">🗑️</button>
+                    ${be} ${bw} <button class="btn btn-sm" style="background:#1e3a5f;color:#93c5fd;" onclick="abrirEditarPedido(${x.id})">✏️ Editar</button> <button class="btn btn-danger btn-sm" onclick="excluirPedido(${x.id})">🗑️</button>
                 </div>
             </div>
         `;
@@ -1821,3 +1821,157 @@ document.addEventListener('DOMContentLoaded', () => {
 console.log('✅ Admin parte 1 carregada! v32.0 (Storage de fotos)');
 console.log('📸 Fotos agora vão para o Supabase Storage (bucket "produtos")');
 console.log('💾 Banco guarda apenas a URL da imagem, não o base64');
+
+
+// ============================================================
+// EDITAR PEDIDO (inclusive já finalizado/entregue)
+// O estoque é ajustado pela diferença e tudo fica registrado no histórico.
+// ============================================================
+const EditPed = { pedido: null, itens: [], produtos: [] };
+
+async function abrirEditarPedido(id) {
+    const pedido = State.cache.pedidos.find(p => p.id === id);
+    if (!pedido) { mostrarToast('Pedido não encontrado', 'error'); return; }
+    EditPed.pedido = pedido;
+    EditPed.itens = (pedido.itens || []).map(it => ({ nome: it.nome, quantidade: Number(it.quantidade) || 0, preco: Number(it.preco) || 0 }));
+    try {
+        const { data } = await sb.from('estoquecentral').select('id,nome,preco,quantidadetotal,alocadocardapio2').order('nome');
+        EditPed.produtos = data || [];
+    } catch (e) { EditPed.produtos = []; }
+
+    const obs = pedido.obs || '';
+    const mTaxa = obs.match(/taxa=([\d.]+)/);
+    const taxa = mTaxa ? parseFloat(mTaxa[1]) || 0 : 0;
+    const endereco = extrairEnderecoDoObs(obs);
+    const pag = String(pedido.pagamento || '').toLowerCase();
+    const st = String(pedido.status || 'novo').toLowerCase();
+
+    let ov = document.getElementById('modalEditarPedido');
+    if (!ov) { ov = document.createElement('div'); ov.id = 'modalEditarPedido'; ov.className = 'modal-overlay'; document.body.appendChild(ov); }
+    const esc = Utils.escapeHtml;
+    ov.innerHTML = `
+      <div class="modal-box modal-large">
+        <button class="close-btn" onclick="fecharEditarPedido()">×</button>
+        <h3>✏️ Editar pedido ${esc(pedido.pedido_id || '#' + pedido.id)}</h3>
+        <div style="background:var(--bg-secondary);padding:10px 12px;border-radius:10px;font-size:0.85em;margin-bottom:14px;">
+          Ao salvar, o <b>estoque é ajustado</b> automaticamente pela diferença (item a mais sai do estoque, item a menos volta) e a mudança fica anotada no pedido.
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div class="form-group"><label>👤 Cliente</label><input id="epCliente" value="${esc(pedido.cliente || '')}"></div>
+          <div class="form-group"><label>📱 WhatsApp</label><input id="epTelefone" value="${esc(pedido.telefone || '')}"></div>
+          <div class="form-group"><label>💳 Pagamento</label>
+            <select id="epPagamento">
+              <option value="pix" ${pag.includes('pix') ? 'selected' : ''}>📱 PIX</option>
+              <option value="cartao" ${pag.includes('cart') ? 'selected' : ''}>💳 Cartão</option>
+              <option value="dinheiro" ${pag.includes('dinheiro') ? 'selected' : ''}>💵 Dinheiro</option>
+            </select></div>
+          <div class="form-group"><label>📌 Situação do pedido</label>
+            <select id="epStatus">
+              ${['novo', 'preparo', 'entrega', 'entregue', 'cancelado'].map(s => `<option value="${s}" ${st === s ? 'selected' : ''}>${{ novo: '🆕 Novo', preparo: '👨‍🍳 Preparo', entrega: '🛵 Entrega', entregue: '✅ Entregue', cancelado: '❌ Cancelado' }[s]}</option>`).join('')}
+            </select></div>
+          <div class="form-group"><label>🛵 Taxa de entrega (R$)</label><input id="epTaxa" type="number" step="0.01" min="0" value="${taxa}" oninput="recalcularEditarPedido()"></div>
+          <div class="form-group"><label>📝 Motivo da edição</label><input id="epMotivo" placeholder="Ex.: cliente trocou o sabor"></div>
+        </div>
+        <div class="form-group"><label>🏠 Endereço</label><textarea id="epEndereco" rows="2" placeholder="Deixe vazio se for retirada">${esc(endereco)}</textarea></div>
+        <h4 style="margin:14px 0 8px;">🛒 Itens</h4>
+        <div id="epItens"></div>
+        <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;">
+          <select id="epNovoItem" style="flex:1;min-width:200px;">
+            <option value="">+ Adicionar item…</option>
+            ${EditPed.produtos.map(p => `<option value="${p.id}">${esc(p.nome)} — R$ ${(Number(p.preco) || 0).toFixed(2)} (disp. ${Math.max(0, (p.quantidadetotal || 0) - (p.alocadocardapio2 || 0))})</option>`).join('')}
+          </select>
+          <button class="btn btn-sm" onclick="adicionarItemEditarPedido()">Adicionar</button>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:16px;padding-top:12px;border-top:1px solid var(--border-color);">
+          <div id="epResumo" style="font-size:0.9em;color:var(--text-secondary);"></div>
+          <div id="epTotal" style="font-size:1.3em;font-weight:800;color:var(--dourado);"></div>
+        </div>
+        ${Number(pedido.valorpago) > 0 ? `<div style="font-size:0.85em;margin-top:6px;color:var(--text-secondary);">Já pago: <b>R$ ${Number(pedido.valorpago).toFixed(2)}</b>. Se o total ficar maior, o pedido volta para “pendente”.</div>` : ''}
+        <div class="btn-row" style="margin-top:16px;">
+          <button class="btn" style="background:var(--bg-secondary);" onclick="fecharEditarPedido()">Cancelar</button>
+          <button class="btn btn-deliver" id="epSalvar" onclick="salvarEditarPedido()">💾 Salvar alterações</button>
+        </div>
+      </div>`;
+    ov.classList.add('active');
+    renderItensEditarPedido();
+}
+window.abrirEditarPedido = abrirEditarPedido;
+
+function fecharEditarPedido() { document.getElementById('modalEditarPedido')?.classList.remove('active'); }
+window.fecharEditarPedido = fecharEditarPedido;
+
+function renderItensEditarPedido() {
+    const box = document.getElementById('epItens');
+    if (!box) return;
+    const esc = Utils.escapeHtml;
+    if (!EditPed.itens.length) { box.innerHTML = '<div class="empty-state" style="padding:12px;">Nenhum item. Adicione pelo menos um.</div>'; recalcularEditarPedido(); return; }
+    box.innerHTML = EditPed.itens.map((it, i) => `
+      <div style="display:grid;grid-template-columns:1fr 130px 110px 90px 36px;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--border-color);">
+        <span>${esc(it.nome)}</span>
+        <div style="display:flex;align-items:center;gap:4px;">
+          <button class="btn btn-sm" style="padding:4px 10px;" onclick="mudarQtdEditarPedido(${i},-1)">−</button>
+          <input type="number" min="1" value="${it.quantidade}" style="width:52px;text-align:center;padding:6px;" onchange="setQtdEditarPedido(${i}, this.value)">
+          <button class="btn btn-sm" style="padding:4px 10px;" onclick="mudarQtdEditarPedido(${i},1)">+</button>
+        </div>
+        <input type="number" step="0.01" min="0" value="${it.preco}" title="Preço unitário" style="padding:6px;" onchange="setPrecoEditarPedido(${i}, this.value)">
+        <b style="text-align:right;">R$ ${(it.quantidade * it.preco).toFixed(2)}</b>
+        <button class="btn btn-danger btn-sm" style="padding:4px 8px;" onclick="removerItemEditarPedido(${i})">✕</button>
+      </div>`).join('');
+    recalcularEditarPedido();
+}
+function mudarQtdEditarPedido(i, d) { const it = EditPed.itens[i]; it.quantidade = Math.max(1, (it.quantidade || 0) + d); renderItensEditarPedido(); }
+function setQtdEditarPedido(i, v) { EditPed.itens[i].quantidade = Math.max(1, parseInt(v, 10) || 1); renderItensEditarPedido(); }
+function setPrecoEditarPedido(i, v) { EditPed.itens[i].preco = Math.max(0, parseFloat(String(v).replace(',', '.')) || 0); renderItensEditarPedido(); }
+function removerItemEditarPedido(i) { EditPed.itens.splice(i, 1); renderItensEditarPedido(); }
+function adicionarItemEditarPedido() {
+    const sel = document.getElementById('epNovoItem');
+    const p = EditPed.produtos.find(x => String(x.id) === sel.value);
+    if (!p) return;
+    const ex = EditPed.itens.find(it => it.nome.toLowerCase() === p.nome.toLowerCase());
+    if (ex) ex.quantidade += 1; else EditPed.itens.push({ nome: p.nome, quantidade: 1, preco: Number(p.preco) || 0 });
+    sel.value = '';
+    renderItensEditarPedido();
+}
+function recalcularEditarPedido() {
+    const sub = EditPed.itens.reduce((a, it) => a + it.quantidade * it.preco, 0);
+    const taxa = Math.max(0, parseFloat(document.getElementById('epTaxa')?.value) || 0);
+    const qtd = EditPed.itens.reduce((a, it) => a + it.quantidade, 0);
+    const r = document.getElementById('epResumo'), t = document.getElementById('epTotal');
+    if (r) r.innerHTML = `${qtd} item(ns) · Subtotal R$ ${sub.toFixed(2)}${taxa > 0 ? ` · Taxa R$ ${taxa.toFixed(2)}` : ''}<br><small>Antes: R$ ${(Number(EditPed.pedido?.total) || 0).toFixed(2)}</small>`;
+    if (t) t.textContent = `TOTAL: R$ ${(sub + taxa).toFixed(2)}`;
+}
+Object.assign(window, { mudarQtdEditarPedido, setQtdEditarPedido, setPrecoEditarPedido, removerItemEditarPedido, adicionarItemEditarPedido, recalcularEditarPedido });
+
+async function salvarEditarPedido() {
+    const p = EditPed.pedido;
+    if (!EditPed.itens.length) { mostrarToast('Adicione pelo menos um item (para zerar, exclua o pedido)', 'error'); return; }
+    const cliente = document.getElementById('epCliente').value.trim();
+    if (!cliente) { mostrarToast('Informe o nome do cliente', 'error'); return; }
+    if (!confirm(`Salvar as alterações do pedido ${p.pedido_id || '#' + p.id}?\nO estoque será ajustado automaticamente.`)) return;
+    const btn = document.getElementById('epSalvar');
+    btn.disabled = true; btn.textContent = 'Salvando…';
+    try {
+        const { data, error } = await sb.rpc('editar_pedido', {
+            p_id: p.id,
+            p_cliente: cliente,
+            p_telefone: document.getElementById('epTelefone').value,
+            p_itens: EditPed.itens,
+            p_pagamento: document.getElementById('epPagamento').value,
+            p_taxa: Math.max(0, parseFloat(document.getElementById('epTaxa').value) || 0),
+            p_endereco: document.getElementById('epEndereco').value,
+            p_status: document.getElementById('epStatus').value,
+            p_motivo: document.getElementById('epMotivo').value
+        });
+        if (error) throw new Error(error.message);
+        if (!data || !data.success) throw new Error(data?.erro || 'Erro ao salvar');
+        fecharEditarPedido();
+        mostrarToast(`✏️ Pedido atualizado! Novo total: R$ ${Number(data.total).toFixed(2)}`, 'success');
+        await carregarPedidos(State.pagination.pedidos.page);
+        try { await carregarDashboard(); await carregarEstoque(); await carregarC1(); await carregarC2(); } catch (e) { }
+    } catch (e) {
+        tratarErro(e, 'Erro ao editar pedido');
+    } finally {
+        btn.disabled = false; btn.textContent = '💾 Salvar alterações';
+    }
+}
+window.salvarEditarPedido = salvarEditarPedido;
