@@ -1856,7 +1856,7 @@ async function abrirEditarPedido(id) {
         <div style="background:var(--bg-secondary);padding:10px 12px;border-radius:10px;font-size:0.85em;margin-bottom:14px;">
           Ao salvar, o <b>estoque é ajustado</b> automaticamente pela diferença (item a mais sai do estoque, item a menos volta) e a mudança fica anotada no pedido.
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;">
           <div class="form-group"><label>👤 Cliente</label><input id="epCliente" value="${esc(pedido.cliente || '')}"></div>
           <div class="form-group"><label>📱 WhatsApp</label><input id="epTelefone" value="${esc(pedido.telefone || '')}"></div>
           <div class="form-group"><label>💳 Pagamento</label>
@@ -1906,7 +1906,7 @@ function renderItensEditarPedido() {
     const esc = Utils.escapeHtml;
     if (!EditPed.itens.length) { box.innerHTML = '<div class="empty-state" style="padding:12px;">Nenhum item. Adicione pelo menos um.</div>'; recalcularEditarPedido(); return; }
     box.innerHTML = EditPed.itens.map((it, i) => `
-      <div style="display:grid;grid-template-columns:1fr 130px 110px 90px 36px;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--border-color);">
+      <div style="display:grid;grid-template-columns:minmax(90px,1fr) auto 76px auto auto;gap:6px;align-items:center;padding:6px 0;border-bottom:1px solid var(--border-color);">
         <span>${esc(it.nome)}</span>
         <div style="display:flex;align-items:center;gap:4px;">
           <button class="btn btn-sm" style="padding:4px 10px;" onclick="mudarQtdEditarPedido(${i},-1)">−</button>
